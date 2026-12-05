@@ -1,0 +1,102 @@
+/**
+ * Signature Cut — Phase 0 Security Rules Test Specification
+ * Designed to verify all 12 adversarial "Dirty Dozen" payloads fail with PERMISSION_DENIED
+ * against the Firestore Emulator (`@firebase/rules-unit-testing`).
+ */
+export const DIRTY_DOZEN_CASES = [
+  {
+    id: 1,
+    name: 'Self-Role Escalation on /users/{uid}',
+    path: 'users/user_a',
+    operation: 'create',
+    payload: { uid: 'user_a', displayName: 'Mallory', role: 'owner', salonId: 'signature-cut-gulshan' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 2,
+    name: 'Shadow / Ghost Field Injection on Appointment',
+    path: 'salons/signature-cut-gulshan/appointments/apt_test',
+    operation: 'create',
+    payload: { salonId: 'signature-cut-gulshan', ref: 'SC-9999', isVerifiedOverride: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
+    name: 'Identity Spoofing (createdByUid mismatch)',
+    path: 'salons/signature-cut-gulshan/appointments/apt_spoof',
+    operation: 'create',
+    payload: { createdByUid: 'victim_uid' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 4,
+    name: 'Unverified Admin Email Spoof on Customers PII',
+    path: 'salons/signature-cut-gulshan/customers/cus_1',
+    operation: 'get',
+    auth: { uid: 'spoof', email: 'tanvirrahim77@gmail.com', email_verified: false },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 5,
+    name: 'Path ID Poisoning',
+    path: 'salons/signature-cut-gulshan/appointments/bad.id$123',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 6,
+    name: 'Client Timestamp Forgery',
+    path: 'salons/signature-cut-gulshan/appointments/apt_time',
+    operation: 'create',
+    payload: { createdAt: '2020-01-01T00:00:00Z' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
+    name: 'Unscoped PII List Query on Customers',
+    path: 'salons/signature-cut-gulshan/customers',
+    operation: 'list',
+    auth: { uid: 'customer_1', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 8,
+    name: 'Terminal State Mutation by Non-Admin',
+    path: 'salons/signature-cut-gulshan/appointments/apt_done',
+    operation: 'update',
+    existing: { status: 'Completed', createdByUid: 'customer_1' },
+    payload: { status: 'Pending' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 9,
+    name: 'Orphaned Service Reference on Appointment Create',
+    path: 'salons/signature-cut-gulshan/appointments/apt_orphan',
+    operation: 'create',
+    payload: { serviceId: 'non_existent_service' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 10,
+    name: 'Negative Monetary Price Poisoning',
+    path: 'salons/signature-cut-gulshan/services/srv_neg',
+    operation: 'create',
+    payload: { price: -500 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 11,
+    name: 'Audit Log Mutation Attempt',
+    path: 'salons/signature-cut-gulshan/audit_logs/aud_1',
+    operation: 'delete',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 12,
+    name: 'Cross-Tenant SalonId Mismatch',
+    path: 'salons/signature-cut-gulshan/services/srv_cross',
+    operation: 'create',
+    payload: { salonId: 'other-salon' },
+    expected: 'PERMISSION_DENIED',
+  },
+];
