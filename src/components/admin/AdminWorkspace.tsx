@@ -44,6 +44,7 @@ export const AdminWorkspace: React.FC = () => {
     adminSection,
     setAdminSection,
     adminUser,
+    isSuperAdmin,
     signOutAdmin,
     setRoute,
     appointments,
@@ -70,28 +71,35 @@ export const AdminWorkspace: React.FC = () => {
 
   const pendingCount = appointments.filter((a) => a.status === 'Pending').length;
 
-  const navItems: Array<{
+  const allNavItems: Array<{
     id: AdminSection;
     label: string;
     icon: React.ReactNode;
     badge?: number;
+    staffAllowed?: boolean;
   }> = [
-    { id: 'dashboard', label: t.dashboard, icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: 'dashboard', label: t.dashboard, icon: <LayoutDashboard className="w-4 h-4" />, staffAllowed: true },
     {
       id: 'appointments',
       label: t.appointments,
       icon: <CalendarClock className="w-4 h-4" />,
       badge: pendingCount,
+      staffAllowed: true,
     },
-    { id: 'calendar', label: t.bookingCalendar, icon: <CalendarDays className="w-4 h-4" /> },
-    { id: 'pos', label: t.posSales, icon: <Receipt className="w-4 h-4" /> },
-    { id: 'customers', label: t.customers, icon: <Users className="w-4 h-4" /> },
+    { id: 'calendar', label: t.bookingCalendar, icon: <CalendarDays className="w-4 h-4" />, staffAllowed: true },
+    { id: 'pos', label: t.posSales, icon: <Receipt className="w-4 h-4" />, staffAllowed: true },
+    { id: 'customers', label: t.customers, icon: <Users className="w-4 h-4" />, staffAllowed: true },
     { id: 'services', label: t.servicesStaff, icon: <Sparkles className="w-4 h-4" /> },
     { id: 'inventory', label: t.inventoryExpenses, icon: <Package className="w-4 h-4" /> },
     { id: 'marketing', label: t.marketingSeo, icon: <TrendingUp className="w-4 h-4" /> },
     { id: 'cms', label: t.websiteCms, icon: <Globe className="w-4 h-4" /> },
-    { id: 'settings', label: t.settingsAudit, icon: <Settings className="w-4 h-4" /> },
+    { id: 'settings', label: t.settingsAudit, icon: <Settings className="w-4 h-4" />, staffAllowed: true },
   ];
+
+  const canManageAllModules = isSuperAdmin || adminUser?.role === 'Manager';
+  const navItems = canManageAllModules
+    ? allNavItems
+    : allNavItems.filter((item) => item.staffAllowed);
 
   const activeTitle = navItems.find((item) => item.id === adminSection)?.label ?? t.dashboard;
 
@@ -171,12 +179,12 @@ export const AdminWorkspace: React.FC = () => {
         </button>
 
         <div className="pt-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between px-gutter-xs">
-          <div className="flex flex-col">
-            <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
-              {adminUser?.name ?? 'Rafiqul Islam'}
+          <div className="flex flex-col min-w-0">
+            <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface truncate">
+              {adminUser?.name ?? 'Super Admin'}
             </span>
-            <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              {adminUser?.role ?? 'Salon Owner'}
+            <span className="font-label text-label-sm text-light-secondary dark:text-dark-secondary truncate">
+              {isSuperAdmin ? 'Super Admin' : (adminUser?.role ?? 'Staff')}
             </span>
           </div>
           <button

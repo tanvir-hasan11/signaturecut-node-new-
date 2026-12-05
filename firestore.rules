@@ -12,6 +12,13 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmailDocId(emailId) {
+      return emailId is string
+        && emailId.size() >= 5
+        && emailId.size() <= 128
+        && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -32,14 +39,23 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
-    function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email in ['tanvirhrahim@gmail.com', 'tanvirrahim77@gmail.com'];
+    function isSuperAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in ['tanvirhrahim@gmail.com', 'tanvirrahim77@gmail.com'];
+    }
+
+    function isAuthorizedStaffAccount() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/staff_accounts/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/staff_accounts/$(request.auth.token.email.lower())).data.active == true;
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isSuperAdmin()
+        || isAuthorizedStaffAccount()
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
     // 3. Entity Validation Helpers (Anti-Update-Gap)
@@ -51,6 +67,18 @@ service cloud.firestore {
         && data.role in ['customer', 'receptionist', 'manager', 'owner']
         && data.salonId is string && isValidId(data.salonId)
         && data.createdAt is timestamp;
+    }
+
+    function isValidStaffAccount(data, emailId) {
+      return data.keys().hasAll(['email', 'name', 'role', 'active', 'salonId', 'addedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'name', 'role', 'active', 'salonId', 'addedByUid', 'updatedAt'])
+        && data.email is string && data.email == emailId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.role in ['Manager', 'Receptionist', 'Master Barber', 'Barber']
+        && data.active is bool
+        && data.salonId is string && isValidId(data.salonId)
+        && data.addedByUid is string && data.addedByUid == request.auth.uid
+        && data.updatedAt is timestamp;
     }
 
     function isValidSalon(data) {
@@ -294,8 +322,21 @@ service cloud.firestore {
 
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
-      allow create, update, delete: if isValidId(userId) && isBootstrappedAdmin();
+      allow list: if isSuperAdmin();
+      allow create, update, delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    match /staff_accounts/{emailId} {
+      allow get: if isValidEmailDocId(emailId) && (
+        isSuperAdmin()
+        || (isVerifiedUser() && request.auth.token.email is string && request.auth.token.email.lower() == emailId)
+      );
+      allow list: if isSuperAdmin();
+      allow create, update: if isValidEmailDocId(emailId)
+        && isSuperAdmin()
+        && isValidStaffAccount(incoming(), emailId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidEmailDocId(emailId) && isSuperAdmin();
     }
 
     // 5. Connectivity Probe

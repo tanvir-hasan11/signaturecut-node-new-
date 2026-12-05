@@ -8,18 +8,18 @@ import {
   TODAY_ISO,
 } from '../../data/initialData';
 import { formatBDT } from '../../data/translations';
-import { isBootstrappedAdminEmail } from '../../firebase/config';
 import {
-  AuthorizedAdminRecord,
-  grantStaffAdminAccess,
-  listAuthorizedStaffAdmins,
-  revokeStaffAdminAccess,
+  deleteStaffAccount,
+  listStaffAccounts,
+  saveStaffAccount,
 } from '../../firebase/salonRepository';
 import {
   ExpenseRecord,
   GalleryItem,
   SalonService,
   ServiceCategory,
+  StaffAccountRecord,
+  StaffAccountRole,
   Stylist,
 } from '../../types/salon';
 import { sendTelegramTestAlert } from '../../utils/telegramNotify';
@@ -1814,6 +1814,7 @@ export const SettingsAuditModule: React.FC = () => {
     auditLog,
     adminUser,
     firebaseUser,
+    isSuperAdmin,
     cms,
     updateCms,
     theme,
@@ -1823,16 +1824,18 @@ export const SettingsAuditModule: React.FC = () => {
     resetDemoData,
   } = useSalon();
 
-  const isOwner = isBootstrappedAdminEmail(firebaseUser?.email);
   const staffLoginUrl =
     typeof window !== 'undefined' ? `${window.location.origin}/#staff` : '/#staff';
 
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const [staffAdmins, setStaffAdmins] = useState<AuthorizedAdminRecord[]>([]);
-  const [newStaffUid, setNewStaffUid] = useState('');
+  const [staffAccounts, setStaffAccounts] = useState<StaffAccountRecord[]>([]);
+  const [loadingStaff, setLoadingStaff] = useState(false);
+  const [newStaffEmail, setNewStaffEmail] = useState('');
   const [newStaffName, setNewStaffName] = useState('');
-  const [newStaffRole, setNewStaffRole] = useState('Receptionist');
+  const [newStaffRole, setNewStaffRole] = useState<StaffAccountRole>('Receptionist');
+  const [savingStaff, setSavingStaff] = useState(false);
   const [accessMsg, setAccessMsg] = useState('');
+  const [accessError, setAccessError] = useState('');
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [telegramStatus, setTelegramStatus] = useState<{
     ok: boolean;
@@ -1869,11 +1872,13 @@ export const SettingsAuditModule: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!isOwner) return;
-    listAuthorizedStaffAdmins()
-      .then(setStaffAdmins)
-      .catch(() => {});
-  }, [isOwner]);
+    if (!isSuperAdmin) return;
+    setLoadingStaff(true);
+    listStaffAccounts()
+      .then(setStaffAccounts)
+      .catch(() => {})
+      .finally(() => setLoadingStaff(false));
+  }, [isSuperAdmin]);
 
   const handleCopyStaffUrl = () => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
@@ -1883,52 +1888,247 @@ export const SettingsAuditModule: React.FC = () => {
     }
   };
 
-  const handleGrantAccess = async (e: React.FormEvent) => {
+  const handleAddStaffAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!firebaseUser) return;
     setAccessMsg('');
+    setAccessError('');
+    setSavingStaff(true);
     try {
-      const record: AuthorizedAdminRecord = {
-        uid: newStaffUid.trim(),
-        name: newStaffName.trim() || 'Authorized Staff',
-        role: newStaffRole,
-      };
-      await grantStaffAdminAccess(record);
-      setStaffAdmins((prev) => [
-        record,
-        ...prev.filter((item) => item.uid !== record.uid),
+      const saved = await saveStaffAccount(
+        {
+          email: newStaffEmail,
+          name: newStaffName,
+          role: newStaffRole,
+          active: true,
+        },
+        firebaseUser.uid,
+      );
+      setStaffAccounts((prev) => [
+        saved,
+        ...prev.filter((item) => item.email !== saved.email),
       ]);
-      setNewStaffUid('');
+      setNewStaffEmail('');
       setNewStaffName('');
-      setAccessMsg('Staff access granted.');
+      setAccessMsg(`Staff account added for ${saved.email}. They can now sign in at /#staff using Google.`);
     } catch (err) {
-      setAccessMsg(err instanceof Error ? err.message : 'Unable to grant staff access.');
+      setAccessError(err instanceof Error ? err.message : 'Unable to add staff account.');
+    } finally {
+      setSavingStaff(false);
     }
   };
 
-  const handleRevokeAccess = async (uid: string) => {
+  const handleToggleStaffActive = async (account: StaffAccountRecord) => {
+    if (!firebaseUser) return;
     setAccessMsg('');
+    setAccessError('');
     try {
-      await revokeStaffAdminAccess(uid);
-      setStaffAdmins((prev) => prev.filter((item) => item.uid !== uid));
-      setAccessMsg('Staff access revoked.');
+      const updated = await saveStaffAccount(
+        { ...account, active: !account.active },
+        firebaseUser.uid,
+      );
+      setStaffAccounts((prev) =>
+        prev.map((item) => (item.email === updated.email ? updated : item)),
+      );
+      setAccessMsg(
+        updated.active
+          ? `${updated.name} reactivated.`
+          : `${updated.name} paused — they cannot sign in until reactivated.`,
+      );
     } catch (err) {
-      setAccessMsg(err instanceof Error ? err.message : 'Unable to revoke staff access.');
+      setAccessError(err instanceof Error ? err.message : 'Unable to update staff account.');
+    }
+  };
+
+  const handleRemoveStaffAccount = async (email: string) => {
+    setAccessMsg('');
+    setAccessError('');
+    try {
+      await deleteStaffAccount(email);
+      setStaffAccounts((prev) => prev.filter((item) => item.email !== email));
+      setAccessMsg(`Removed staff access for ${email}.`);
+    } catch (err) {
+      setAccessError(err instanceof Error ? err.message : 'Unable to remove staff account.');
     }
   };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
       <div className="lg:col-span-5 flex flex-col gap-gutter-lg">
+        {/* Super Admin & Staff Accounts Management */}
         <div className="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-md">
-          <h2 className="font-title text-title-lg">Workspace Preferences</h2>
-          <div className="flex items-center justify-between py-2 border-b border-light-outline-variant dark:border-dark-outline-variant">
-            <div className="min-w-0">
-              <p className="font-label text-label-md">Signed-in role</p>
-              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                {adminUser?.name} ({adminUser?.role})
-              </p>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldCheck className="w-5 h-5 text-light-secondary dark:text-dark-secondary shrink-0" />
+              <h2 className="font-title text-title-md">Super Admin &amp; Staff Accounts</h2>
+            </div>
+            <span className="px-2.5 py-0.5 rounded bg-light-secondary-container/60 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm shrink-0">
+              {isSuperAdmin ? 'Super Admin' : (adminUser?.role ?? 'Staff')}
+            </span>
+          </div>
+
+          <div className="rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-3 flex flex-col gap-1">
+            <p className="font-label text-label-sm text-light-secondary dark:text-dark-secondary">
+              Primary Super Admin (1 Owner Authority)
+            </p>
+            <p className="font-title text-body-md font-semibold truncate">
+              {adminUser?.name}
+            </p>
+            <p className="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+              {adminUser?.email}
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Private Staff Login Link (share only with authorized staff):
+            </span>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={staffLoginUrl}
+                aria-label="Private Staff Login URL"
+                className="flex-1 min-w-0 min-h-[40px] rounded px-3 py-1.5 bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-label-sm"
+              />
+              <button
+                type="button"
+                onClick={handleCopyStaffUrl}
+                className="min-h-[40px] px-3 py-1.5 rounded border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center gap-1.5 font-label text-label-sm shrink-0"
+              >
+                {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedUrl ? 'Copied' : 'Copy'}</span>
+              </button>
             </div>
           </div>
+
+          {isSuperAdmin ? (
+            <div className="pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-label text-label-md">Add Staff Login Account</span>
+                <span className="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  {staffAccounts.length} added
+                </span>
+              </div>
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Enter your staff member’s Gmail address below. Once added, they can sign in at the private staff link with Google — only the Super Admin can add or remove staff accounts.
+              </p>
+
+              <form onSubmit={handleAddStaffAccount} className="flex flex-col gap-2">
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={newStaffName}
+                  onChange={(e) => setNewStaffName(e.target.value)}
+                  placeholder="Staff Full Name (e.g. Jibon Sharma / Ashish)"
+                  className="min-h-[42px] rounded px-3 py-1.5 bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-body-sm"
+                />
+                <input
+                  type="email"
+                  required
+                  value={newStaffEmail}
+                  onChange={(e) => setNewStaffEmail(e.target.value)}
+                  placeholder="Staff Google Email (e.g. staff@gmail.com)"
+                  className="min-h-[42px] rounded px-3 py-1.5 bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-body-sm"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    value={newStaffRole}
+                    onChange={(e) => setNewStaffRole(e.target.value as StaffAccountRole)}
+                    className="min-h-[42px] rounded px-3 py-1.5 bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-body-sm"
+                  >
+                    <option value="Manager">Manager (Full Operations)</option>
+                    <option value="Receptionist">Receptionist (Bookings &amp; POS)</option>
+                    <option value="Master Barber">Master Barber (Bookings &amp; POS)</option>
+                    <option value="Barber">Barber (Bookings &amp; POS)</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={savingStaff}
+                    className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{savingStaff ? 'Adding...' : 'Add Staff Account'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {accessMsg && (
+                <p className="font-body text-label-sm text-light-success dark:text-dark-success">
+                  {accessMsg}
+                </p>
+              )}
+              {accessError && (
+                <p className="font-body text-label-sm text-light-error dark:text-dark-error">
+                  {accessError}
+                </p>
+              )}
+
+              {loadingStaff ? (
+                <p className="font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Loading staff accounts...
+                </p>
+              ) : staffAccounts.length === 0 ? (
+                <p className="font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  No staff login accounts added yet. Add a receptionist, manager, or barber email above.
+                </p>
+              ) : (
+                <div className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant border rounded border-light-outline-variant dark:border-dark-outline-variant">
+                  {staffAccounts.map((acc) => (
+                    <div
+                      key={acc.email}
+                      className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-body-sm"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-label text-label-md truncate">
+                          {acc.name}{' '}
+                          <span className="font-body text-label-sm text-light-secondary dark:text-dark-secondary">
+                            · {acc.role}
+                          </span>
+                        </p>
+                        <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                          {acc.email}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleStaffActive(acc)}
+                          className={`min-h-[32px] px-2.5 py-1 rounded font-label text-label-sm ${
+                            acc.active
+                              ? 'bg-light-success/15 text-light-success dark:text-dark-success'
+                              : 'border border-light-outline-variant dark:border-dark-outline-variant'
+                          }`}
+                        >
+                          {acc.active ? 'Active' : 'Paused'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveStaffAccount(acc.email)}
+                          aria-label={`Remove ${acc.email}`}
+                          className="min-h-[32px] px-2 py-1 rounded text-light-error dark:text-dark-error hover:bg-light-error-container/30"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant flex items-center gap-2 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <Lock className="w-4 h-4 shrink-0" />
+              <p className="font-body text-body-sm">
+                Staff account permissions are managed exclusively by the Super Admin.
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-md">
+          <h2 className="font-title text-title-lg">Workspace Preferences</h2>
           <div className="flex items-center justify-between py-2 border-b border-light-outline-variant dark:border-dark-outline-variant">
             <span className="font-label text-label-md">Theme mode</span>
             <button
@@ -1949,181 +2149,82 @@ export const SettingsAuditModule: React.FC = () => {
               {language === 'en' ? 'English (EN)' : 'বাংলা (BN)'}
             </button>
           </div>
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={resetDemoData}
-              className="w-full sm:w-auto min-h-[44px] px-3.5 py-2 rounded border border-light-error/40 text-light-error dark:text-dark-error font-label text-label-md hover:bg-light-error-container/30"
-            >
-              Reset studio sample data
-            </button>
-          </div>
+          {isSuperAdmin && (
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={resetDemoData}
+                className="w-full sm:w-auto min-h-[44px] px-3.5 py-2 rounded border border-light-error/40 text-light-error dark:text-dark-error font-label text-label-md hover:bg-light-error-container/30"
+              >
+                Reset studio sample data
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Admin-Only Telegram Direct Booking Notifications */}
-        <div className="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-md">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Bell className="w-4 h-4 text-light-secondary dark:text-dark-secondary shrink-0" />
-              <h2 className="font-title text-title-md">Telegram Direct Booking Alerts</h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => updateCms({ telegramNotifyEnabled: !telegramEnabled })}
-              className={`min-h-[36px] px-3 py-1 rounded font-label text-label-sm shrink-0 ${
-                telegramEnabled
-                  ? 'bg-light-success/15 text-light-success dark:text-dark-success'
-                  : 'border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
-              }`}
-            >
-              {telegramEnabled ? 'Active' : 'Paused'}
-            </button>
-          </div>
-
-          <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            Hidden from public visitors. Whenever a customer confirms a booking or submits a Contact inquiry, this server-side alert sends their name, phone, service, barber, slot, and payment status directly to your salon Telegram chat.
-          </p>
-
-          <div className="rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-3 flex flex-col gap-1.5 font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            <p className="font-label text-label-sm text-light-on-surface dark:text-dark-on-surface">
-              Cloudflare Pages Setup (Server-Side Secrets)
-            </p>
-            <p>1. Create a bot with <span className="font-mono">@BotFather</span> and copy the Bot Token.</p>
-            <p>2. Message your bot or add it to your staff group to get your <span className="font-mono">chat_id</span>.</p>
-            <p>
-              3. In Cloudflare Pages → Settings → Environment variables, add{' '}
-              <span className="font-mono text-light-on-surface dark:text-dark-on-surface">TELEGRAM_BOT_TOKEN</span> and{' '}
-              <span className="font-mono text-light-on-surface dark:text-dark-on-surface">TELEGRAM_CHAT_ID</span> (encrypted, never exposed to browser).
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={testingTelegram}
-              onClick={() => void handleTestTelegram()}
-              className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90 disabled:opacity-50"
-            >
-              <Send className="w-4 h-4" />
-              <span>{testingTelegram ? 'Sending test...' : 'Send Test Notification'}</span>
-            </button>
-          </div>
-
-          {telegramStatus && (
-            <p
-              className={`font-body text-body-sm ${
-                telegramStatus.ok
-                  ? 'text-light-success dark:text-dark-success'
-                  : 'text-light-error dark:text-dark-error'
-              }`}
-            >
-              {telegramStatus.message}
-            </p>
-          )}
-        </div>
-
-        {/* Private Staff Portal URL & Role-Based Staff Access */}
-        <div className="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-md">
-          <div className="flex items-center gap-2">
-            <Lock className="w-4 h-4 text-light-secondary dark:text-dark-secondary shrink-0" />
-            <h2 className="font-title text-title-md">Private Staff Login Security</h2>
-          </div>
-          <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            Staff login is hidden from the public website. Bookmark this private link for authorized barbers and reception staff only:
-          </p>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              readOnly
-              value={staffLoginUrl}
-              aria-label="Private Staff Login URL"
-              className="flex-1 min-w-0 min-h-[40px] rounded px-3 py-1.5 bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-label-sm"
-            />
-            <button
-              type="button"
-              onClick={handleCopyStaffUrl}
-              className="min-h-[40px] px-3 py-1.5 rounded border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center gap-1.5 font-label text-label-sm shrink-0"
-            >
-              {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedUrl ? 'Copied' : 'Copy'}</span>
-            </button>
-          </div>
-
-          {isOwner && (
-            <div className="pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-sm">
-              <div className="flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-light-success dark:text-dark-success" />
-                <span className="font-label text-label-md">Authorized Staff UIDs</span>
+        {isSuperAdmin && (
+          <div className="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-md">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Bell className="w-4 h-4 text-light-secondary dark:text-dark-secondary shrink-0" />
+                <h2 className="font-title text-title-md">Telegram Direct Booking Alerts</h2>
               </div>
-              <form onSubmit={handleGrantAccess} className="flex flex-col gap-2">
-                <input
-                  type="text"
-                  required
-                  value={newStaffUid}
-                  onChange={(e) => setNewStaffUid(e.target.value)}
-                  placeholder="Staff Firebase UID"
-                  className="min-h-[40px] rounded px-3 py-1.5 bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-label-sm"
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={newStaffName}
-                    onChange={(e) => setNewStaffName(e.target.value)}
-                    placeholder="Staff Name"
-                    className="min-h-[40px] rounded px-3 py-1.5 bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-body-sm"
-                  />
-                  <select
-                    value={newStaffRole}
-                    onChange={(e) => setNewStaffRole(e.target.value)}
-                    className="min-h-[40px] rounded px-3 py-1.5 bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-body-sm"
-                  >
-                    <option value="Manager">Manager</option>
-                    <option value="Receptionist">Receptionist</option>
-                    <option value="Master Barber">Master Barber</option>
-                  </select>
-                </div>
-                <button
-                  type="submit"
-                  className="min-h-[40px] px-3 py-1.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md"
-                >
-                  Authorize Staff Member
-                </button>
-              </form>
-              {accessMsg && (
-                <p className="font-body text-label-sm text-light-secondary dark:text-dark-secondary">
-                  {accessMsg}
-                </p>
-              )}
-              {staffAdmins.length > 0 && (
-                <div className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant border rounded border-light-outline-variant dark:border-dark-outline-variant">
-                  {staffAdmins.map((staff) => (
-                    <div
-                      key={staff.uid}
-                      className="px-3 py-2 flex items-center justify-between gap-2 text-body-sm"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-label text-label-md truncate">
-                          {staff.name} · {staff.role}
-                        </p>
-                        <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                          {staff.uid}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleRevokeAccess(staff.uid)}
-                        className="px-2.5 py-1 rounded text-light-error dark:text-dark-error font-label text-label-sm hover:bg-light-error-container/30 shrink-0"
-                      >
-                        Revoke
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => updateCms({ telegramNotifyEnabled: !telegramEnabled })}
+                className={`min-h-[36px] px-3 py-1 rounded font-label text-label-sm shrink-0 ${
+                  telegramEnabled
+                    ? 'bg-light-success/15 text-light-success dark:text-dark-success'
+                    : 'border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                }`}
+              >
+                {telegramEnabled ? 'Active' : 'Paused'}
+              </button>
             </div>
-          )}
-        </div>
+
+            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Hidden from public visitors. Whenever a customer confirms a booking or submits a Contact inquiry, this server-side alert sends their name, phone, service, barber, slot, and payment status directly to your salon Telegram chat.
+            </p>
+
+            <div className="rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-3 flex flex-col gap-1.5 font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <p className="font-label text-label-sm text-light-on-surface dark:text-dark-on-surface">
+                Cloudflare Pages Setup (Server-Side Secrets)
+              </p>
+              <p>1. Create a bot with <span className="font-mono">@BotFather</span> and copy the Bot Token.</p>
+              <p>2. Message your bot or add it to your staff group to get your <span className="font-mono">chat_id</span>.</p>
+              <p>
+                3. In Cloudflare Pages → Settings → Environment variables, add{' '}
+                <span className="font-mono text-light-on-surface dark:text-dark-on-surface">TELEGRAM_BOT_TOKEN</span> and{' '}
+                <span className="font-mono text-light-on-surface dark:text-dark-on-surface">TELEGRAM_CHAT_ID</span> (encrypted, never exposed to browser).
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={testingTelegram}
+                onClick={() => void handleTestTelegram()}
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90 disabled:opacity-50"
+              >
+                <Send className="w-4 h-4" />
+                <span>{testingTelegram ? 'Sending test...' : 'Send Test Notification'}</span>
+              </button>
+            </div>
+
+            {telegramStatus && (
+              <p
+                className={`font-body text-body-sm ${
+                  telegramStatus.ok
+                    ? 'text-light-success dark:text-dark-success'
+                    : 'text-light-error dark:text-dark-error'
+                }`}
+              >
+                {telegramStatus.message}
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="lg:col-span-7 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant overflow-hidden">

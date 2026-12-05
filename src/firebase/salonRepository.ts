@@ -23,6 +23,8 @@ import {
   InventoryItem,
   PosTransaction,
   SalonService,
+  StaffAccountRecord,
+  StaffAccountRole,
   Stylist,
 } from '../types/salon';
 import { db, SALON_ID } from './config';
@@ -594,6 +596,109 @@ export async function revokeStaffAdminAccess(uid: string): Promise<void> {
   const path = `admins/${uid}`;
   try {
     await deleteDoc(doc(db, 'admins', uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+const VALID_STAFF_ROLES: StaffAccountRole[] = [
+  'Manager',
+  'Receptionist',
+  'Master Barber',
+  'Barber',
+];
+
+export function normalizeStaffEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function isValidStaffEmail(email: string): boolean {
+  const clean = normalizeStaffEmail(email);
+  return clean.length >= 5 && clean.length <= 128 && /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(clean);
+}
+
+export async function getStaffAccountByEmail(email: string): Promise<StaffAccountRecord | null> {
+  const cleanEmail = normalizeStaffEmail(email);
+  if (!isValidStaffEmail(cleanEmail)) return null;
+  try {
+    const snap = await getDoc(doc(db, 'staff_accounts', cleanEmail));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const role = VALID_STAFF_ROLES.includes(data.role) ? (data.role as StaffAccountRole) : 'Receptionist';
+    return {
+      email: cleanEmail,
+      name: String(data.name || 'Authorized Staff'),
+      role,
+      active: data.active !== false,
+      addedByUid: data.addedByUid ? String(data.addedByUid) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function listStaffAccounts(): Promise<StaffAccountRecord[]> {
+  try {
+    const snap = await getDocs(collection(db, 'staff_accounts'));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const role = VALID_STAFF_ROLES.includes(data.role)
+        ? (data.role as StaffAccountRole)
+        : 'Receptionist';
+      return {
+        email: String(data.email || d.id).toLowerCase(),
+        name: String(data.name || 'Authorized Staff'),
+        role,
+        active: data.active !== false,
+        addedByUid: data.addedByUid ? String(data.addedByUid) : undefined,
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'staff_accounts');
+  }
+}
+
+export async function saveStaffAccount(
+  record: StaffAccountRecord,
+  addedByUid: string,
+): Promise<StaffAccountRecord> {
+  const cleanEmail = normalizeStaffEmail(record.email);
+  if (!isValidStaffEmail(cleanEmail)) {
+    throw new Error('Please enter a valid Google email address (e.g. staff@gmail.com).');
+  }
+  const cleanName = (record.name.trim() || 'Salon Staff').slice(0, 80);
+  const cleanRole: StaffAccountRole = VALID_STAFF_ROLES.includes(record.role)
+    ? record.role
+    : 'Receptionist';
+  const path = `staff_accounts/${cleanEmail}`;
+  try {
+    await setDoc(doc(db, 'staff_accounts', cleanEmail), {
+      email: cleanEmail,
+      name: cleanName,
+      role: cleanRole,
+      active: Boolean(record.active),
+      salonId: SALON_ID,
+      addedByUid,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      email: cleanEmail,
+      name: cleanName,
+      role: cleanRole,
+      active: Boolean(record.active),
+      addedByUid,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteStaffAccount(email: string): Promise<void> {
+  const cleanEmail = normalizeStaffEmail(email);
+  if (!isValidStaffEmail(cleanEmail)) return;
+  const path = `staff_accounts/${cleanEmail}`;
+  try {
+    await deleteDoc(doc(db, 'staff_accounts', cleanEmail));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

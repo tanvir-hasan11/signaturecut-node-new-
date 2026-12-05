@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowRight, CalendarCheck, Star } from 'lucide-react';
 import { useSalon } from '../../../context/SalonContext';
-import { ASSET_IMAGES, INITIAL_CMS } from '../../../data/initialData';
+import { ASSET_IMAGES, INITIAL_CMS, sortStylistsOwnerFirst } from '../../../data/initialData';
 import { SafeImage } from '../../SafeImage';
 
 interface AboutPageProps {
@@ -159,9 +159,12 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onOpenBooking }) => {
         <div className="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant overflow-hidden grid grid-cols-1 lg:grid-cols-12">
           <div className="lg:col-span-5 min-h-[240px]">
             <SafeImage
-              src={cms.lookbookImage || ASSET_IMAGES.beforeAfter}
-              alt="Signature Cut VIP Grooming Lounge"
-              className="w-full h-full object-cover"
+              src={
+                sortStylistsOwnerFirst(stylists)[0]?.image ||
+                ASSET_IMAGES.jibonSharma
+              }
+              alt={cms.ownerName || 'Jibon Sharma — Master Barber & Owner'}
+              className="w-full h-full object-cover object-top"
             />
           </div>
           <div className="lg:col-span-7 p-gutter-lg sm:p-gutter-xl flex flex-col justify-between gap-gutter-lg">
@@ -240,7 +243,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onOpenBooking }) => {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-lg items-stretch">
-            {stylists.map((sty) => (
+            {sortStylistsOwnerFirst(stylists).map((sty) => (
               <article
                 key={sty.id}
                 className="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant overflow-hidden flex flex-col justify-between"

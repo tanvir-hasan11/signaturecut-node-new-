@@ -205,8 +205,8 @@ export const INITIAL_STYLISTS: Stylist[] = [
     id: 'sty-jibon',
     name: 'Jibon Sharma',
     nameBn: 'জীবন শর্মা',
-    role: 'Master Barber',
-    roleBn: 'মাস্টার বারবার',
+    role: 'Master Barber & Owner',
+    roleBn: 'মাস্টার বারবার ও কর্ণধার',
     experienceYrs: 10,
     specialty: 'Signature Executive Fades & Precision Scissor Cuts',
     commissionPct: 35,
@@ -254,6 +254,28 @@ export const INITIAL_STYLISTS: Stylist[] = [
     rating: 4.88,
   },
 ];
+
+export function isOwnerStylist(sty: Pick<Stylist, 'id' | 'name' | 'role' | 'roleBn'>): boolean {
+  const id = (sty.id || '').toLowerCase();
+  const name = (sty.name || '').toLowerCase();
+  const role = (sty.role || '').toLowerCase();
+  const roleBn = sty.roleBn || '';
+  return (
+    id === 'sty-jibon' ||
+    name.includes('jibon') ||
+    role.includes('owner') ||
+    roleBn.includes('কর্ণধার')
+  );
+}
+
+export function sortStylistsOwnerFirst(list: Stylist[]): Stylist[] {
+  return [...list].sort((a, b) => {
+    const aOwner = isOwnerStylist(a) ? 0 : 1;
+    const bOwner = isOwnerStylist(b) ? 0 : 1;
+    if (aOwner !== bOwner) return aOwner - bOwner;
+    return (b.experienceYrs || 0) - (a.experienceYrs || 0);
+  });
+}
 
 export const INITIAL_APPOINTMENTS: Appointment[] = [
   {
@@ -768,8 +790,8 @@ export const INITIAL_CMS: CmsConfig = {
   facebookUrl: 'https://www.facebook.com/share/19weiGf2sB/',
   whatsappUrl: 'https://wa.me/8801977750868',
   instagramUrl: 'https://instagram.com/signaturecut.ctg',
-  ownerName: 'Signature Cut Management',
-  ownerRole: 'Founder & Managing Director',
+  ownerName: 'Jibon Sharma',
+  ownerRole: 'Master Barber & Owner',
   ownerMessage:
     'At Signature Cut, we don’t just cut hair — we elevate every gentleman’s confidence with hospital-grade UV sterilization, fresh blades, imported organic grooming care, and unhurried VIP Lounge hospitality in Chattogram.',
   ownerMessageBn:

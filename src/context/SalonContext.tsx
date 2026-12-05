@@ -11,6 +11,8 @@ import {
   INITIAL_SERVICES,
   INITIAL_STYLISTS,
   INITIAL_TRANSACTIONS,
+  isOwnerStylist,
+  sortStylistsOwnerFirst,
   TODAY_ISO,
 } from '../data/initialData';
 import {
@@ -25,6 +27,7 @@ import {
   deleteFirestoreService,
   deleteFirestoreStaffMember,
   fetchPublicCatalogFromFirestore,
+  getStaffAccountByEmail,
   saveFirestoreCms,
   saveFirestoreSale,
   saveFirestoreService,
@@ -79,6 +82,7 @@ interface SalonContextValue {
   authReady: boolean;
   firebaseUser: User | null;
   isFirebaseAdmin: boolean;
+  isSuperAdmin: boolean;
   firestoreSeeded: boolean;
   firestoreSyncing: boolean;
   firestoreError: string | null;
@@ -202,8 +206,14 @@ function loadInitialState(): PersistedState {
         facebookUrl: savedCms?.facebookUrl || INITIAL_CMS.facebookUrl,
         whatsappUrl: savedCms?.whatsappUrl || INITIAL_CMS.whatsappUrl,
         instagramUrl: savedCms?.instagramUrl || INITIAL_CMS.instagramUrl,
-        ownerName: savedCms?.ownerName || INITIAL_CMS.ownerName,
-        ownerRole: savedCms?.ownerRole || INITIAL_CMS.ownerRole,
+        ownerName:
+          !savedCms?.ownerName || savedCms.ownerName === 'Signature Cut Management'
+            ? INITIAL_CMS.ownerName
+            : savedCms.ownerName,
+        ownerRole:
+          !savedCms?.ownerRole || savedCms.ownerRole === 'Founder & Managing Director'
+            ? INITIAL_CMS.ownerRole
+            : savedCms.ownerRole,
         ownerMessage: savedCms?.ownerMessage || INITIAL_CMS.ownerMessage,
         ownerMessageBn: savedCms?.ownerMessageBn || INITIAL_CMS.ownerMessageBn,
         aboutStory: savedCms?.aboutStory || INITIAL_CMS.aboutStory,
@@ -229,9 +239,20 @@ function loadInitialState(): PersistedState {
             ? savedCms.galleryItems
             : INITIAL_CMS.galleryItems,
       };
+      const normalizedStylists = sortStylistsOwnerFirst(
+        (parsed.stylists ?? INITIAL_STYLISTS).map((sty) =>
+          isOwnerStylist(sty) && sty.role === 'Master Barber'
+            ? {
+                ...sty,
+                role: 'Master Barber & Owner',
+                roleBn: 'মাস্টার বারবার ও কর্ণধার',
+              }
+            : sty,
+        ),
+      );
       return {
         services: parsed.services ?? INITIAL_SERVICES,
-        stylists: parsed.stylists ?? INITIAL_STYLISTS,
+        stylists: normalizedStylists,
         appointments: parsed.appointments ?? INITIAL_APPOINTMENTS,
         transactions: parsed.transactions ?? INITIAL_TRANSACTIONS,
         customers: parsed.customers ?? INITIAL_CUSTOMERS,
@@ -354,6 +375,11 @@ export const SalonProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [isFirebaseAdmin, setIsFirebaseAdmin] = useState(false);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [staffProfile, setStaffProfile] = useState<{
+    name: string;
+    role: AdminUser['role'];
+  } | null>(null);
   const [firestoreSeeded, setFirestoreSeeded] = useState(false);
   const [firestoreSyncing, setFirestoreSyncing] = useState(false);
   const [firestoreError, setFirestoreError] = useState<string | null>(null);
@@ -362,7 +388,7 @@ export const SalonProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   >([]);
 
   const [services, setServices] = useState<SalonService[]>(initial.services);
-  const [stylists, setStylists] = useState<Stylist[]>(initial.stylists);
+  const [stylists, setStylists] = useState<Stylist[]>(sortStylistsOwnerFirst(initial.stylists));
   const [appointments, setAppointments] = useState<Appointment[]>(initial.appointments);
   const [transactions, setTransactions] = useState<PosTransaction[]>(initial.transactions);
   const [customers, setCustomers] = useState<CustomerProfile[]>(initial.customers);
@@ -376,8 +402,11 @@ export const SalonProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     firebaseUser && isFirebaseAdmin
       ? {
           email: firebaseUser.email ?? BOOTSTRAPPED_ADMIN_EMAIL,
-          name: firebaseUser.displayName ?? cms.ownerName ?? 'Signature Cut Owner',
-          role: 'Salon Owner',
+          name: isSuperAdmin
+            ? firebaseUser.displayName ?? cms.ownerName ?? 'Signature Cut Super Admin'
+            : staffProfile?.name ?? firebaseUser.displayName ?? 'Salon Staff',
+          role: isSuperAdmin ? 'Super Admin' : (staffProfile?.role ?? 'Receptionist'),
+          isSuperAdmin,
         }
       : null;
 
@@ -446,17 +475,43 @@ export const SalonProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setFirebaseUser(user);
       if (user && user.emailVerified) {
         if (isBootstrappedAdminEmail(user.email)) {
+          setIsSuperAdmin(true);
           setIsFirebaseAdmin(true);
+          setStaffProfile({ name: user.displayName ?? 'Super Admin', role: 'Super Admin' });
         } else {
-          try {
-            const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-            setIsFirebaseAdmin(adminSnap.exists());
-          } catch {
-            setIsFirebaseAdmin(false);
+          setIsSuperAdmin(false);
+          let authorized = false;
+          if (user.email) {
+            const staffAcc = await getStaffAccountByEmail(user.email);
+            if (staffAcc && staffAcc.active) {
+              authorized = true;
+              setStaffProfile({ name: staffAcc.name, role: staffAcc.role });
+            }
           }
+          if (!authorized) {
+            try {
+              const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+              if (adminSnap.exists()) {
+                const data = adminSnap.data();
+                authorized = true;
+                setStaffProfile({
+                  name: String(data.name || user.displayName || 'Authorized Staff'),
+                  role: (data.role as AdminUser['role']) || 'Receptionist',
+                });
+              }
+            } catch {
+              authorized = false;
+            }
+          }
+          if (!authorized) {
+            setStaffProfile(null);
+          }
+          setIsFirebaseAdmin(authorized);
         }
       } else {
+        setIsSuperAdmin(false);
         setIsFirebaseAdmin(false);
+        setStaffProfile(null);
       }
       setAuthReady(true);
     });
@@ -487,16 +542,27 @@ export const SalonProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
           if (res.stylists.length > 0) {
             setStylists(
-              res.stylists.map((sty, idx) => {
-                const defaultMatch =
-                  INITIAL_STYLISTS.find(
-                    (d) => d.id === sty.id || d.name.toLowerCase() === sty.name.toLowerCase(),
-                  ) || INITIAL_STYLISTS[idx % INITIAL_STYLISTS.length];
-                return {
-                  ...sty,
-                  image: upgradeImage(sty.image, defaultMatch.image),
-                };
-              }),
+              sortStylistsOwnerFirst(
+                res.stylists.map((sty, idx) => {
+                  const defaultMatch =
+                    INITIAL_STYLISTS.find(
+                      (d) => d.id === sty.id || d.name.toLowerCase() === sty.name.toLowerCase(),
+                    ) || INITIAL_STYLISTS[idx % INITIAL_STYLISTS.length];
+                  const isJibonOwner = isOwnerStylist(sty);
+                  return {
+                    ...sty,
+                    role:
+                      isJibonOwner && sty.role === 'Master Barber'
+                        ? 'Master Barber & Owner'
+                        : sty.role,
+                    roleBn:
+                      isJibonOwner && (!sty.roleBn || sty.roleBn === 'মাস্টার বারবার')
+                        ? 'মাস্টার বারবার ও কর্ণধার'
+                        : sty.roleBn,
+                    image: upgradeImage(sty.image, defaultMatch.image),
+                  };
+                }),
+              ),
             );
           }
           if (res.cms) {
@@ -507,8 +573,14 @@ export const SalonProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               facebookUrl: res.cms?.facebookUrl || prev.facebookUrl,
               whatsappUrl: res.cms?.whatsappUrl || prev.whatsappUrl,
               instagramUrl: res.cms?.instagramUrl || prev.instagramUrl,
-              ownerName: res.cms?.ownerName || prev.ownerName,
-              ownerRole: res.cms?.ownerRole || prev.ownerRole,
+              ownerName:
+                !res.cms?.ownerName || res.cms.ownerName === 'Signature Cut Management'
+                  ? INITIAL_CMS.ownerName
+                  : res.cms.ownerName,
+              ownerRole:
+                !res.cms?.ownerRole || res.cms.ownerRole === 'Founder & Managing Director'
+                  ? INITIAL_CMS.ownerRole
+                  : res.cms.ownerRole,
               ownerMessage: res.cms?.ownerMessage || prev.ownerMessage,
               ownerMessageBn: res.cms?.ownerMessageBn || prev.ownerMessageBn,
               aboutStory: res.cms?.aboutStory || prev.aboutStory,
@@ -632,34 +704,67 @@ export const SalonProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const cred = await signInWithPopup(auth, googleProvider);
     const user = cred.user;
     let authorized = false;
+    let superAdminFlag = false;
+    let resolvedProfile: { name: string; role: AdminUser['role'] } | null = null;
+
     if (user.emailVerified) {
       if (isBootstrappedAdminEmail(user.email)) {
         authorized = true;
+        superAdminFlag = true;
+        resolvedProfile = { name: user.displayName ?? 'Super Admin', role: 'Super Admin' };
       } else {
-        try {
-          const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-          authorized = adminSnap.exists();
-        } catch {
-          authorized = false;
+        if (user.email) {
+          const staffAcc = await getStaffAccountByEmail(user.email);
+          if (staffAcc && staffAcc.active) {
+            authorized = true;
+            resolvedProfile = { name: staffAcc.name, role: staffAcc.role };
+          }
+        }
+        if (!authorized) {
+          try {
+            const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+            if (adminSnap.exists()) {
+              const data = adminSnap.data();
+              authorized = true;
+              resolvedProfile = {
+                name: String(data.name || user.displayName || 'Authorized Staff'),
+                role: (data.role as AdminUser['role']) || 'Receptionist',
+              };
+            }
+          } catch {
+            authorized = false;
+          }
         }
       }
     }
 
     if (!authorized) {
       await signOut(auth);
+      setIsSuperAdmin(false);
       setIsFirebaseAdmin(false);
-      throw new Error('Access denied. Only authorized Signature Cut staff accounts can sign in.');
+      setStaffProfile(null);
+      throw new Error(
+        'Access denied. Ask the Super Admin to add your Google email under Staff Accounts.',
+      );
     }
 
+    setIsSuperAdmin(superAdminFlag);
+    setStaffProfile(resolvedProfile);
     setIsFirebaseAdmin(true);
     setRoute('admin');
-    appendAudit(user.displayName ?? 'Staff', 'Staff Sign In', 'Authorized staff session verified');
+    appendAudit(
+      resolvedProfile?.name ?? user.displayName ?? 'Staff',
+      superAdminFlag ? 'Super Admin Sign In' : 'Staff Sign In',
+      `${resolvedProfile?.role ?? 'Staff'} session verified`,
+    );
     return user;
   };
 
   const signOutAdmin = async () => {
     await signOut(auth);
+    setIsSuperAdmin(false);
     setIsFirebaseAdmin(false);
+    setStaffProfile(null);
     setRoute('admin-signin');
   };
 
@@ -1129,6 +1234,7 @@ export const SalonProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         authReady,
         firebaseUser,
         isFirebaseAdmin,
+        isSuperAdmin,
         firestoreSeeded,
         firestoreSyncing,
         firestoreError,

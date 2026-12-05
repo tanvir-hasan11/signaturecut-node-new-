@@ -11,7 +11,11 @@ import {
   X,
 } from 'lucide-react';
 import { useSalon } from '../../context/SalonContext';
-import { ASSET_IMAGES, DEFAULT_LOGO_IMAGE } from '../../data/initialData';
+import {
+  ASSET_IMAGES,
+  DEFAULT_LOGO_IMAGE,
+  sortStylistsOwnerFirst,
+} from '../../data/initialData';
 import { copy, formatBDT } from '../../data/translations';
 import { PublicPage } from '../../types/salon';
 import { SafeImage } from '../SafeImage';
@@ -58,7 +62,9 @@ export const PublicHome: React.FC = () => {
 
   const t = copy[language];
   const featuredServices = services.filter((s) => s.active && s.featured).slice(0, 3);
-  const topStylists = stylists.filter((s) => s.available).slice(0, 3);
+  const orderedStylists = sortStylistsOwnerFirst(stylists.filter((s) => s.available));
+  const leadStylist = orderedStylists[0];
+  const otherStylists = orderedStylists.slice(1, 4);
   const floatingWhatsappHref = buildSafeWhatsAppHref(cms.whatsappUrl, cms.phone, language);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -480,39 +486,78 @@ export const PublicHome: React.FC = () => {
                       <ArrowRight className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-gutter-sm sm:gap-gutter-md">
-                    {topStylists.map((sty, idx) => (
-                      <button
-                        key={sty.id}
-                        type="button"
-                        onClick={() => openBooking(undefined, sty.id)}
-                        className={`text-left rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm sm:p-gutter-md hover:border-champagne-gold transition-colors ${
-                          idx === 2
-                            ? 'col-span-2 sm:col-span-1 flex flex-row sm:flex-col items-center sm:items-stretch gap-gutter-md sm:gap-gutter-sm'
-                            : 'flex flex-col gap-gutter-xs sm:gap-gutter-sm'
-                        }`}
-                      >
-                        <SafeImage
-                          src={sty.image}
-                          alt={sty.name}
-                          fallbackLabel={sty.name}
-                          className={
-                            idx === 2
-                              ? 'w-16 h-16 sm:w-full sm:aspect-square object-cover rounded shrink-0'
-                              : 'w-full aspect-square object-cover rounded'
-                          }
-                        />
-                        <div className="min-w-0 flex flex-col gap-0.5">
-                          <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">
-                            {language === 'bn' ? sty.nameBn : sty.name}
-                          </h3>
-                          <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                            {language === 'bn' ? sty.roleBn : sty.role} · {sty.experienceYrs} yrs
-                          </p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
+                  {/* Lead Owner & Master Barber — Always on Top */}
+                  {leadStylist && (
+                    <button
+                      type="button"
+                      onClick={() => openBooking(undefined, leadStylist.id)}
+                      className="w-full text-left rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-champagne-gold/70 p-gutter-md hover:border-champagne-gold transition-colors flex flex-col sm:flex-row items-start sm:items-center gap-gutter-md"
+                    >
+                      <SafeImage
+                        src={leadStylist.image}
+                        alt={`${leadStylist.name} — Master Barber & Owner, ${cms.studioName}`}
+                        fallbackLabel={leadStylist.name}
+                        className="w-full h-56 sm:w-36 sm:h-36 object-cover object-top rounded shrink-0"
+                      />
+                      <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+                        <p className="font-label text-label-sm uppercase tracking-wider text-light-secondary dark:text-dark-secondary">
+                          {language === 'bn'
+                            ? `${leadStylist.roleBn || 'মাস্টার বারবার ও কর্ণধার'} · ${cms.studioName}`
+                            : `${leadStylist.role || 'Master Barber & Owner'} · ${cms.studioName}`}
+                        </p>
+                        <h3 className="font-headline text-headline-sm sm:text-headline-md text-light-on-surface dark:text-dark-on-surface">
+                          {language === 'bn' ? leadStylist.nameBn : leadStylist.name}
+                        </h3>
+                        <p className="font-body text-body-sm sm:text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          {leadStylist.specialty} ·{' '}
+                          <span className="tabular-nums">
+                            {leadStylist.experienceYrs} {language === 'bn' ? 'বছরের অভিজ্ঞতা' : 'yrs experience'}
+                          </span>
+                        </p>
+                        <span className="pt-1 inline-flex items-center gap-1.5 font-label text-label-md text-light-secondary dark:text-dark-secondary">
+                          <span>{language === 'bn' ? 'জীবন শর্মার স্লট বুক করুন' : `Book with ${leadStylist.name}`}</span>
+                          <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                        </span>
+                      </div>
+                    </button>
+                  )}
+
+                  {/* Team Barbers */}
+                  {otherStylists.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-gutter-sm sm:gap-gutter-md">
+                      {otherStylists.map((sty, idx) => (
+                        <button
+                          key={sty.id}
+                          type="button"
+                          onClick={() => openBooking(undefined, sty.id)}
+                          className={`text-left rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm sm:p-gutter-md hover:border-champagne-gold transition-colors ${
+                            idx === 2 && otherStylists.length === 3
+                              ? 'col-span-2 sm:col-span-1 flex flex-row sm:flex-col items-center sm:items-stretch gap-gutter-md sm:gap-gutter-sm'
+                              : 'flex flex-col gap-gutter-xs sm:gap-gutter-sm'
+                          }`}
+                        >
+                          <SafeImage
+                            src={sty.image}
+                            alt={sty.name}
+                            fallbackLabel={sty.name}
+                            className={
+                              idx === 2 && otherStylists.length === 3
+                                ? 'w-16 h-16 sm:w-full sm:aspect-square object-cover object-top rounded shrink-0'
+                                : 'w-full aspect-square object-cover object-top rounded'
+                            }
+                          />
+                          <div className="min-w-0 flex flex-col gap-0.5">
+                            <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">
+                              {language === 'bn' ? sty.nameBn : sty.name}
+                            </h3>
+                            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                              {language === 'bn' ? sty.roleBn : sty.role} · {sty.experienceYrs} yrs
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Offer & Lookbook */}

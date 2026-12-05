@@ -229,6 +229,21 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "role", "salonId", "createdAt"]
+    },
+    "StaffAccount": {
+      "title": "StaffAccount",
+      "description": "Email-keyed staff login allowlist managed exclusively by the Super Admin.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["Manager", "Receptionist", "Master Barber", "Barber"] },
+        "active": { "type": "boolean" },
+        "salonId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "addedByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "role", "active", "salonId", "addedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -239,6 +254,10 @@
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Trusted admin allowlist managed exclusively by studio owners."
+    },
+    "/staff_accounts/{emailId}": {
+      "schema": { "$ref": "#/entities/StaffAccount" },
+      "description": "Email-keyed staff login accounts managed exclusively by the Super Admin."
     },
     "/salons/{salonId}": {
       "schema": { "$ref": "#/entities/Salon" },

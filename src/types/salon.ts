@@ -225,8 +225,19 @@ export interface AuditEntry {
   details: string;
 }
 
+export type StaffAccountRole = 'Manager' | 'Receptionist' | 'Master Barber' | 'Barber';
+
+export interface StaffAccountRecord {
+  email: string;
+  name: string;
+  role: StaffAccountRole;
+  active: boolean;
+  addedByUid?: string;
+}
+
 export interface AdminUser {
   email: string;
   name: string;
-  role: 'Salon Owner' | 'Studio Manager' | 'Front Desk';
+  role: 'Super Admin' | StaffAccountRole | 'Salon Owner' | 'Studio Manager' | 'Front Desk';
+  isSuperAdmin?: boolean;
 }
